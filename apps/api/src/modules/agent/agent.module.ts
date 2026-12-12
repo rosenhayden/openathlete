@@ -3,6 +3,7 @@ import { Module } from '@nestjs/common';
 import { AiModule } from '../ai';
 import { AuthModule } from '../auth';
 import { CoreModule } from '../core/core.module';
+import { McpModule } from '../mcp/mcp.module';
 import { NotificationModule } from '../notification/notification.module';
 import { QueueModule } from '../queue/queue.module';
 import { SubscriptionModule } from '../subscription';
@@ -39,6 +40,8 @@ const BUILDERS = [
     NotificationModule,
     // Registers the `ai-insight` queue
     QueueModule,
+    // The coach assistant reads through the MCP server's tools
+    McpModule,
     SubscriptionModule,
     WebSocketModule,
   ],

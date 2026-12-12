@@ -15,6 +15,7 @@ export enum AiTask {
   PLAN_IMPORT = 'PLAN_IMPORT',
   /** Reply drafts and note suggestions for coaches */
   COACH_WRITING = 'COACH_WRITING',
+  COACH_ASSISTANT = 'COACH_ASSISTANT',
 }
 
 /** Every task an AI feature runs, i.e. all of them but DEFAULT. */
@@ -28,6 +29,7 @@ export const AI_FEATURE_TASKS = [
   AiTask.TRAINING_INSIGHTS,
   AiTask.PLAN_IMPORT,
   AiTask.COACH_WRITING,
+  AiTask.COACH_ASSISTANT,
 ] as const;
 export type AiFeatureTask = (typeof AI_FEATURE_TASKS)[number];
 
@@ -50,6 +52,8 @@ export enum AiErrorCode {
   INVALID_OUTPUT = 'AI_INVALID_OUTPUT',
   /** The user has not allowed their data to be sent to AI providers */
   CONSENT_REQUIRED = 'AI_CONSENT_REQUIRED',
+  /** The athlete whose data a coach asks about has not allowed it */
+  ATHLETE_CONSENT_REQUIRED = 'AI_ATHLETE_CONSENT_REQUIRED',
 }
 
 export const aiProviderModelSchema = z.object({

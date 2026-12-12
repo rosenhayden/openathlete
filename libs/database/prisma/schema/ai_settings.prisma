@@ -24,6 +24,8 @@ enum AiTask {
   PLAN_IMPORT
   /// Reply drafts and note suggestions for coaches
   COACH_WRITING
+  /// A coach's questions about an athlete, answered from read-only tools
+  COACH_ASSISTANT
 
   @@map("ai_task")
 }
