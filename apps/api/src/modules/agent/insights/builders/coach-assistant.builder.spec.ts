@@ -1,23 +1,25 @@
 import { NotFoundException } from '@nestjs/common';
 
-import { AiErrorCode, AiTask } from '@openathlete/shared';
+import { AiInsight } from '@openathlete/database';
+import { AiInsightKind, AiTask, Feature } from '@openathlete/shared';
 
-import { AiAthleteConsentRequiredException } from 'src/modules/ai/ai.errors';
 import { CaslAbilityFactory } from 'src/modules/auth';
 import { AuthUser } from 'src/modules/auth/decorators/user.decorator';
 
 import {
   COACH_ASSISTANT_MAX_STEPS,
-  CoachAssistantService,
+  CoachAssistantBuilder,
   assistantPrincipalUser,
   contextBlock,
   withContext,
-} from './coach-assistant.service';
+} from './coach-assistant.builder';
 
 jest.mock('@mastra/core/tools', () => ({
   createTool: (options: unknown) => options,
 }));
 jest.mock('@mastra/core/agent', () => ({ Agent: jest.fn() }));
+// Jest cannot load Mastra's ESM providers
+jest.mock('src/modules/ai', () => ({ AiService: class {} }));
 // Its tools pull in the whole core module; readTools is faked below
 jest.mock('src/modules/mcp/server/mcp-server.factory', () => ({
   McpServerFactory: class {},
@@ -36,7 +38,6 @@ const COACH: AuthUser = {
 };
 
 function setup({
-  athleteConsent = true,
   athletes = {
     10: { athleteId: 10, userId: 1 },
     20: { athleteId: 20, userId: 2 },
@@ -50,89 +51,101 @@ function setup({
         return Promise.resolve(
           row && {
             ...row,
-            user: { firstName: 'Ana', lastName: 'Lopez', timeZone: 'UTC' },
+            user: { userId: row.userId, firstName: 'Ana', timeZone: 'UTC' },
           },
         );
       }),
     },
-    user: {
-      findUniqueOrThrow: jest.fn().mockResolvedValue({ language: 'FR' }),
-    },
-  };
-  const model = { task: AiTask.COACH_ASSISTANT };
-  const resolver = {
-    resolveForUser: jest.fn().mockResolvedValue(model),
-    hasDataSharingConsent: jest.fn().mockResolvedValue(athleteConsent),
   };
   const ai = {
     generateWithTools: jest.fn().mockResolvedValue('Steady week.'),
   };
   const mcpTools = { readTools: jest.fn().mockReturnValue([]) };
-  const service = new CoachAssistantService(
+  const builder = new CoachAssistantBuilder(
     prisma as never,
     new CaslAbilityFactory(),
-    resolver as never,
     ai as never,
     mcpTools as never,
   );
-  return { service, prisma, resolver, ai, mcpTools, model };
+  return { builder, ai, mcpTools };
 }
 
-const ask = (athleteId: number) => ({
-  athleteId,
-  messages: [{ role: 'user' as const, content: 'How was the week?' }],
-});
+const messages = [{ role: 'user' as const, content: 'How was the week?' }];
+const model = { task: AiTask.COACH_ASSISTANT } as never;
+const insight = (athleteId: number) =>
+  ({
+    kind: AiInsightKind.COACH_ASSISTANT,
+    athleteId,
+    input: { messages },
+  }) as unknown as AiInsight;
 
-describe('CoachAssistantService', () => {
-  it("answers about a coached athlete on the coach's own AI", async () => {
-    const { service, resolver, ai, mcpTools, model } = setup();
-    await expect(service.ask(COACH, ask(20))).resolves.toEqual({
-      answer: 'Steady week.',
-      toolsUsed: [],
+describe('CoachAssistantBuilder', () => {
+  it("is the coach's tool, on their own AI, with the athlete's consent", async () => {
+    const { builder } = setup();
+    expect(builder.coachPays).toBe(true);
+    expect(builder.alwaysFresh).toBe(true);
+    await expect(builder.subject(COACH, { athleteId: 20 })).resolves.toEqual({
+      athleteId: 20,
+      subjectKey: 'athlete:20',
+      feature: Feature.COACH_ASSISTANT,
+      coachOf: 20,
+      athleteConsent: true,
     });
-    // Never the athlete's allowance: the assistant is the coach's tool
-    expect(resolver.resolveForUser).toHaveBeenCalledWith(
-      AiTask.COACH_ASSISTANT,
-      1,
-    );
-    expect(resolver.hasDataSharingConsent).toHaveBeenCalledWith(2);
+    expect(
+      builder.input({
+        kind: AiInsightKind.COACH_ASSISTANT,
+        athleteId: 20,
+        messages,
+      }),
+    ).toEqual({ messages });
+  });
+
+  it('answers through the tools of the one athlete', async () => {
+    const { builder, ai, mcpTools } = setup();
+    await expect(
+      builder.generate({
+        insight: insight(20),
+        user: COACH,
+        model,
+        language: 'French',
+      }),
+    ).resolves.toEqual({ answer: 'Steady week.', toolsUsed: [] });
     expect(mcpTools.readTools).toHaveBeenCalledWith({
       user: assistantPrincipalUser(COACH, 20),
       scopes: ['read'],
       grantId: 0,
       client: 'other',
     });
-    const [, usedModel, messages, , maxSteps] =
-      ai.generateWithTools.mock.calls[0];
+    const [, usedModel, sent, , maxSteps] = ai.generateWithTools.mock.calls[0];
     expect(usedModel).toBe(model);
     expect(maxSteps).toBe(COACH_ASSISTANT_MAX_STEPS);
-    expect(messages[0].content).toMatch(/Athlete: Ana Lopez/);
-    expect(messages[0].content).toMatch(/Language of your answers: French/);
-    expect(messages[0].content).toMatch(/How was the week\?$/);
+    expect(sent[0].content).toMatch(/Athlete: Ana/);
+    expect(sent[0].content).toMatch(/Language of your answers: French/);
+    expect(sent[0].content).toMatch(/How was the week\?$/);
   });
 
   it.each([
     ['an athlete they do not coach', 40],
     ['their own athlete profile', 10],
     ['an athlete that does not exist', 30],
-  ])('refuses %s before any AI call', async (_label, athleteId) => {
-    const { service, resolver, ai } = setup();
-    await expect(service.ask(COACH, ask(athleteId))).rejects.toBeInstanceOf(
+  ])('does not find %s', async (_label, athleteId) => {
+    const { builder } = setup();
+    await expect(builder.subject(COACH, { athleteId })).rejects.toBeInstanceOf(
       NotFoundException,
     );
-    expect(resolver.resolveForUser).not.toHaveBeenCalled();
-    expect(ai.generateWithTools).not.toHaveBeenCalled();
   });
 
-  it('refuses when the athlete did not allow their data to go to AI', async () => {
-    const { service, ai } = setup({ athleteConsent: false });
-    const failure = service.ask(COACH, ask(20));
-    await expect(failure).rejects.toBeInstanceOf(
-      AiAthleteConsentRequiredException,
-    );
-    await expect(failure).rejects.toMatchObject({
-      response: { code: AiErrorCode.ATHLETE_CONSENT_REQUIRED },
-    });
+  it('reads nothing once the coach no longer coaches the athlete', async () => {
+    const { builder, ai } = setup();
+    const unlinked = { ...COACH, coachAthletes: [] };
+    await expect(
+      builder.generate({
+        insight: insight(20),
+        user: unlinked,
+        model,
+        language: 'French',
+      }),
+    ).rejects.toBeInstanceOf(NotFoundException);
     expect(ai.generateWithTools).not.toHaveBeenCalled();
   });
 });
@@ -155,7 +168,7 @@ describe('withContext', () => {
       athleteName: 'Ana',
       today: '2026-12-11',
       timeZone: 'Europe/Paris',
-      language: 'XX',
+      language: 'English',
     });
     expect(context).toMatch(/Today: 2026-12-11 \(Europe\/Paris\)/);
     expect(context).toMatch(/Language of your answers: English/);

@@ -15,6 +15,7 @@ export enum AiTask {
   PLAN_IMPORT = 'PLAN_IMPORT',
   /** Reply drafts and note suggestions for coaches */
   COACH_WRITING = 'COACH_WRITING',
+  /** A coach's questions about an athlete, answered from read-only tools */
   COACH_ASSISTANT = 'COACH_ASSISTANT',
 }
 
@@ -52,8 +53,6 @@ export enum AiErrorCode {
   INVALID_OUTPUT = 'AI_INVALID_OUTPUT',
   /** The user has not allowed their data to be sent to AI providers */
   CONSENT_REQUIRED = 'AI_CONSENT_REQUIRED',
-  /** The athlete whose data a coach asks about has not allowed it */
-  ATHLETE_CONSENT_REQUIRED = 'AI_ATHLETE_CONSENT_REQUIRED',
 }
 
 export const aiProviderModelSchema = z.object({

@@ -20,27 +20,23 @@ export const coachAssistantMessageSchema = z.discriminatedUnion('role', [
 export type CoachAssistantMessage = z.infer<typeof coachAssistantMessageSchema>;
 
 /**
- * A coach's question about one of their athletes. The conversation lives in
- * the app: nothing of it is stored, so all of it comes with each turn.
+ * The conversation of a coach's question: the app keeps it and sends all of
+ * it with each turn, its last message being the question.
  */
-export const coachAssistantAskDtoSchema = z.object({
-  athleteId: z.number().int().positive(),
-  messages: z
-    .array(coachAssistantMessageSchema)
-    .min(1)
-    .max(COACH_ASSISTANT_MAX_MESSAGES)
-    .refine(
-      (messages) => messages[messages.length - 1]?.role === 'user',
-      'The last message is the question',
-    ),
-});
+export const coachAssistantMessagesSchema = z
+  .array(coachAssistantMessageSchema)
+  .min(1)
+  .max(COACH_ASSISTANT_MAX_MESSAGES)
+  .refine(
+    (messages) => messages[messages.length - 1]?.role === 'user',
+    'The last message is the question',
+  );
 
-export type CoachAssistantAskDto = z.infer<typeof coachAssistantAskDtoSchema>;
-
-export const coachAssistantAnswerSchema = z.object({
-  answer: z.string(),
+/** The assistant's answer, kept as the result of a COACH_ASSISTANT insight */
+export const coachAssistantResultSchema = z.object({
+  answer: z.string().min(1),
   /** The data tools the answer read, in order, so the coach sees its sources */
   toolsUsed: z.array(z.string()),
 });
 
-export type CoachAssistantAnswer = z.infer<typeof coachAssistantAnswerSchema>;
+export type CoachAssistantResult = z.infer<typeof coachAssistantResultSchema>;

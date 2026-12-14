@@ -33,7 +33,7 @@ const {
 const { AiService } = require('../dist/modules/ai/services/ai.service');
 const {
   coachAssistantTools,
-} = require('../dist/modules/agent/services/coach-assistant.tools');
+} = require('../dist/modules/agent/insights/coach-assistant/coach-assistant.tools');
 const { z } = require(require.resolve('zod', { paths: [__dirname] }));
 const { trainingEventSchema } = require(
   require.resolve('@openathlete/shared', { paths: [__dirname] }),
@@ -525,9 +525,15 @@ for (const [status, code] of [
   });
 }
 
+/** Whether a request still lets the model call a tool */
+const mayCallTools = (body) =>
+  Boolean(body.tools?.length) &&
+  body.tool_choice !== 'none' &&
+  body.tool_choice?.type !== 'none';
+
 /**
  * A fake provider that calls `get_calendar` until `toolTurns` answers have
- * done so, then writes `text`.
+ * done so, or tools are no longer offered, then writes `text`.
  */
 function providersCallTools(text, toolTurns = 1) {
   let turn = 0;
@@ -538,7 +544,7 @@ function providersCallTools(text, toolTurns = 1) {
       headers: new Headers(init.headers),
       body,
     });
-    const callTool = turn++ < toolTurns;
+    const callTool = turn++ < toolTurns && mayCallTools(body);
     const args = { from: '2026-12-01', to: '2026-12-07', athleteId: 999 };
     if (String(url).endsWith('/responses')) {
       return json({
@@ -661,24 +667,35 @@ for (const [id, apiKey] of [
   });
 }
 
-test('the coach assistant stops after its step budget', async () => {
-  providersCallTools('never reached', 100);
+for (const [id, apiKey] of [
+  ['openai/gpt-5.6-luna', 'sk-user-openai'],
+  ['anthropic/claude-haiku-5-5', 'sk-user-anthropic'],
+]) {
+  test(`the coach assistant answers on its last step on ${id}`, async () => {
+    providersCallTools('What I could read.', 100);
+    const calls = [];
 
-  await assert.rejects(
-    ai.generateWithTools(
+    const answer = await ai.generateWithTools(
       coachAssistantAgent,
       {
-        ...model({ id: 'openai/gpt-5.6-luna', apiKey: 'sk-user' }),
+        ...model({ id, apiKey }),
         task: 'COACH_ASSISTANT',
+        provider: id.split('/')[0],
+        modelId: id.split('/')[1],
       },
       [{ role: 'user', content: 'Read everything' }],
-      calendarTools([]),
+      calendarTools(calls),
       3,
-    ),
-    (error) => error.code === 'AI_PROVIDER_ERROR',
-  );
-  assert.equal(requests.length, 3);
-});
+    );
+
+    // Two steps read, the third may not and answers: no step is wasted
+    assert.equal(answer, 'What I could read.');
+    assert.equal(calls.length, 2);
+    assert.equal(requests.length, 3);
+    assert.equal(mayCallTools(requests[1].body), true);
+    assert.equal(mayCallTools(requests[2].body), false);
+  });
+}
 
 test('the application module graph loads', () => {
   // Circular imports between modules only fail at load time, as an

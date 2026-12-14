@@ -3,12 +3,13 @@ import { describe, expect, it } from 'vitest';
 import {
   COACH_ASSISTANT_ANSWER_MAX,
   COACH_ASSISTANT_MAX_MESSAGES,
-  coachAssistantAskDtoSchema,
+  coachAssistantMessagesSchema,
 } from '@openathlete/shared';
 
 import {
   AssistantTurn,
   answerSources,
+  athleteName,
   canAskMore,
   conversationWith,
 } from './coach-assistant';
@@ -44,9 +45,7 @@ describe('conversationWith', () => {
       { role: 'assistant', content: 'Steady.' },
       { role: 'user', content: 'And the load?' },
     ]);
-    expect(
-      coachAssistantAskDtoSchema.safeParse({ athleteId: 3, messages }).success,
-    ).toBe(true);
+    expect(coachAssistantMessagesSchema.safeParse(messages).success).toBe(true);
   });
 
   it('cuts an answer longer than the API takes back', () => {
@@ -68,5 +67,17 @@ describe('canAskMore', () => {
       }));
     expect(canAskMore(turns(COACH_ASSISTANT_MAX_MESSAGES - 1))).toBe(true);
     expect(canAskMore(turns(COACH_ASSISTANT_MAX_MESSAGES))).toBe(false);
+  });
+});
+
+describe('athleteName', () => {
+  it('names the athlete, or "this athlete" until they are known', () => {
+    expect(athleteName({ user: { firstName: 'Ana', lastName: 'Lopez' } })).toBe(
+      'Ana Lopez',
+    );
+    expect(athleteName(undefined)).toBe('this athlete');
+    expect(athleteName({ user: { firstName: '', lastName: null } })).toBe(
+      'this athlete',
+    );
   });
 });

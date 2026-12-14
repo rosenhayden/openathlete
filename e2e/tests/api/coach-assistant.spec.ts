@@ -40,13 +40,44 @@ async function allowAi(request: APIRequestContext, user: TestUser) {
 }
 
 const ask = (request: APIRequestContext, user: TestUser, athleteId: number) =>
-  request.post(`${API_URL}/agent/ai/coach-assistant`, {
+  request.post(`${API_URL}/agent/ai/insights`, {
     headers: apiHeaders(undefined, user.accessToken),
     data: {
+      kind: 'COACH_ASSISTANT',
       athleteId,
       messages: [{ role: 'user', content: 'How did the last block go?' }],
     },
   });
+
+interface Insight {
+  aiInsightId: number;
+  status: string;
+  result: unknown;
+  errorCode: string | null;
+}
+
+/** The answer, once the worker has written it */
+async function answered(
+  request: APIRequestContext,
+  user: TestUser,
+  aiInsightId: number,
+): Promise<Insight> {
+  let insight: Insight | undefined;
+  await expect
+    .poll(
+      async () => {
+        const response = await request.get(
+          `${API_URL}/agent/ai/insights/${aiInsightId}`,
+          { headers: apiHeaders(undefined, user.accessToken) },
+        );
+        insight = (await response.json()) as Insight;
+        return insight.status;
+      },
+      { timeout: 30_000 },
+    )
+    .not.toBe('PENDING');
+  return insight!;
+}
 
 test("a coach asks the assistant about their athlete, never another coach's", async ({
   request,
@@ -64,11 +95,14 @@ test("a coach asks the assistant about their athlete, never another coach's", as
 
   await allowAi(request, mine.athlete);
   await allowAi(request, theirs.athlete);
-  const answer = await ask(request, mine.coach, mine.athleteId);
-  expect(answer.status(), await answer.text()).toBe(200);
-  expect(await answer.json()).toMatchObject({
-    answer: expect.any(String),
-    toolsUsed: expect.any(Array),
+  const asked = await ask(request, mine.coach, mine.athleteId);
+  expect(asked.status(), await asked.text()).toBe(201);
+  const pending = (await asked.json()) as Insight;
+  expect(pending.status).toBe('PENDING');
+  const answer = await answered(request, mine.coach, pending.aiInsightId);
+  expect(answer, JSON.stringify(answer)).toMatchObject({
+    status: 'READY',
+    result: { answer: expect.any(String), toolsUsed: expect.any(Array) },
   });
 
   // Another coach's athlete, even one who allowed AI, is not found

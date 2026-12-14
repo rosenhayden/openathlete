@@ -356,7 +356,6 @@ export const routes = {
   aiFeatures: {
     generateEvent: '/agent/ai/events/generate',
     modifyEvent: '/agent/ai/events/modify',
-    coachAssistant: '/agent/ai/coach-assistant',
   },
   aiInsights: {
     request: '/agent/ai/insights',

@@ -55,3 +55,18 @@ export function conversationWith(
     { role: 'user', content: question },
   ];
 }
+
+/**
+ * How the page names the athlete: "this athlete" until the list of
+ * athletes has loaded, or when they are not in it.
+ */
+export function athleteName(
+  athlete:
+    | { user?: { firstName?: string | null; lastName?: string | null } | null }
+    | undefined,
+): string {
+  const name = athlete
+    ? `${athlete.user?.firstName ?? ''} ${athlete.user?.lastName ?? ''}`.trim()
+    : '';
+  return name || m.coach_assistant_this_athlete();
+}

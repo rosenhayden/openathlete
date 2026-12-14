@@ -1,7 +1,8 @@
 import { ConfigService } from '@nestjs/config';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 
-import { AiTask, ApiEnvSchemaType } from '@openathlete/shared';
+import { AiInsight } from '@openathlete/database';
+import { AiInsightKind, AiTask, ApiEnvSchemaType } from '@openathlete/shared';
 
 import { CaslAbilityFactory } from 'src/modules/auth';
 import { AuthUser } from 'src/modules/auth/decorators/user.decorator';
@@ -36,7 +37,8 @@ import { PushNotificationService } from 'src/modules/notification/services/push-
 import { PrismaService } from 'src/modules/prisma/services/prisma.service';
 import { FeatureAccessService } from 'src/modules/subscription/services/feature-access.service';
 
-import { CoachAssistantService } from './coach-assistant.service';
+import { AiInsightService } from '../ai-insight.service';
+import { CoachAssistantBuilder } from './coach-assistant.builder';
 
 // ESM packages Jest cannot load: a Mastra tool is its options here, and the
 // FIT import pulled in by the core services is unused
@@ -45,6 +47,11 @@ jest.mock('@mastra/core/tools', () => ({
 }));
 jest.mock('@mastra/core/agent', () => ({ Agent: jest.fn() }));
 jest.mock('@garmin/fitsdk', () => ({}));
+// The model calls are faked below
+jest.mock('src/modules/ai', () => ({
+  AiService: class {},
+  AiModelResolverService: class {},
+}));
 
 const databaseUrl = process.env.INTEGRATION_DATABASE_URL;
 if (!databaseUrl)
@@ -179,7 +186,9 @@ describe('Coach assistant tools (PostgreSQL)', () => {
     return ids;
   }
 
-  /** The service, with a fake model that runs `script` on the tools */
+  const messages = [{ role: 'user' as const, content: 'How was the week?' }];
+
+  /** The builder, with a fake model that runs `script` on the tools */
   function assistant(script: (tools: Tools) => Promise<string>) {
     const ai = {
       generateWithTools: jest.fn(
@@ -187,6 +196,29 @@ describe('Coach assistant tools (PostgreSQL)', () => {
           script(tools),
       ),
     };
+    const builder = new CoachAssistantBuilder(
+      prisma,
+      new CaslAbilityFactory(),
+      ai as never,
+      factory,
+    );
+    const ask = (user: AuthUser, athleteId: number) =>
+      builder.generate({
+        insight: {
+          kind: AiInsightKind.COACH_ASSISTANT,
+          athleteId,
+          input: { messages },
+        } as unknown as AiInsight,
+        user,
+        model: { task: AiTask.COACH_ASSISTANT } as never,
+        language: 'English',
+      });
+    return { builder, ai, ask };
+  }
+
+  /** The insights service around the builder, as the app reaches it */
+  function insights(script: (tools: Tools) => Promise<string>) {
+    const { builder, ai } = assistant(script);
     const resolver = {
       resolveForUser: jest.fn().mockResolvedValue({
         task: AiTask.COACH_ASSISTANT,
@@ -202,25 +234,25 @@ describe('Coach assistant tools (PostgreSQL)', () => {
         ),
       ),
     };
-    const service = new CoachAssistantService(
+    const features = {
+      can: jest.fn().mockResolvedValue(true),
+      canAsCoach: jest.fn().mockResolvedValue(true),
+    };
+    const queue = { add: jest.fn() };
+    const service = new AiInsightService(
       prisma,
-      new CaslAbilityFactory(),
+      features as never,
       resolver as never,
-      ai as never,
-      factory,
+      queue as never,
+      [builder],
     );
-    return { service, ai, resolver };
+    return { service, ai, resolver, queue };
   }
-
-  const question = (athleteId: number) => ({
-    athleteId,
-    messages: [{ role: 'user' as const, content: 'How was the week?' }],
-  });
 
   it("reads the coached athlete's sessions, and no one else's", async () => {
     const ids = await sessions();
     const results: Record<string, string> = {};
-    const { service } = assistant(async (tools) => {
+    const { ask } = assistant(async (tools) => {
       results.calendar = await tools.get_calendar.execute({
         from: '2026-12-09',
         to: '2026-12-11',
@@ -233,17 +265,10 @@ describe('Coach assistant tools (PostgreSQL)', () => {
       return 'done';
     });
 
-    await expect(
-      service.ask(coach, question(COACH_ATHLETE_ID)),
-    ).resolves.toEqual({
+    // The refused reads are no sources of the answer
+    await expect(ask(coach, COACH_ATHLETE_ID)).resolves.toEqual({
       answer: 'done',
-      toolsUsed: [
-        'get_calendar',
-        'get_session',
-        'get_session',
-        'get_session',
-        'get_session',
-      ],
+      toolsUsed: ['get_calendar', 'get_session'],
     });
     expect(results.calendar).toContain(`Session of ${COACH_ATHLETE_ID}`);
     expect(results.calendar).not.toContain(`Session of ${DELETED_ATHLETE_ID}`);
@@ -263,14 +288,14 @@ describe('Coach assistant tools (PostgreSQL)', () => {
 
   it('offers only read tools, none choosing an athlete', async () => {
     let names: string[] = [];
-    const { service } = assistant(async (tools) => {
+    const { ask } = assistant(async (tools) => {
       names = Object.keys(tools);
       for (const tool of Object.values(tools)) {
         expect(tool.inputSchema.shape).not.toHaveProperty('athleteId');
       }
       return 'ok';
     });
-    await service.ask(coach, question(COACH_ATHLETE_ID));
+    await ask(coach, COACH_ATHLETE_ID);
     expect(names).toEqual(
       expect.arrayContaining(['get_athlete_context', 'get_calendar']),
     );
@@ -290,31 +315,36 @@ describe('Coach assistant tools (PostgreSQL)', () => {
     ["another coach's athlete", STRANGER_ATHLETE_ID],
     ["the coach's own athlete profile", DELETED_ATHLETE_ID],
   ])('refuses %s before calling the AI', async (_label, athleteId) => {
-    const { service, ai, resolver } = assistant(async () => 'leak');
-    await expect(service.ask(coach, question(athleteId))).rejects.toThrow(
-      'Athlete not found',
-    );
+    const { service, ai, resolver, queue } = insights(async () => 'leak');
+    await expect(
+      service.request(coach, {
+        kind: AiInsightKind.COACH_ASSISTANT,
+        athleteId,
+        messages,
+      }),
+    ).rejects.toThrow('Athlete not found');
     expect(resolver.resolveForUser).not.toHaveBeenCalled();
+    expect(queue.add).not.toHaveBeenCalled();
     expect(ai.generateWithTools).not.toHaveBeenCalled();
   });
 
-  it('refuses an athlete whose link to the coach is gone', async () => {
+  it('reads nothing once the link to the coach is gone', async () => {
     // The athlete COACH_USER_ID coached until now
     await prisma.coachAthlete.deleteMany({
       where: { userId: COACH_USER_ID, athleteId: DELETED_ATHLETE_ID },
     });
-    const { service, ai } = assistant(async () => 'leak');
+    const { ask, ai } = assistant(async () => 'leak');
     const stale = {
       userId: COACH_USER_ID,
       email: 'coach@example.com',
       athlete: { athleteId: COACH_ATHLETE_ID },
-      // What a request authenticated before the unlink would carry
+      // What a job started before the unlink would carry
       coachAthletes: [],
       clubMemberships: [],
     } as AuthUser;
-    await expect(
-      service.ask(stale, question(DELETED_ATHLETE_ID)),
-    ).rejects.toThrow('Athlete not found');
+    await expect(ask(stale, DELETED_ATHLETE_ID)).rejects.toThrow(
+      'Athlete not found',
+    );
     expect(ai.generateWithTools).not.toHaveBeenCalled();
   });
 
@@ -323,12 +353,44 @@ describe('Coach assistant tools (PostgreSQL)', () => {
       where: { userId: COACH_USER_ID },
       data: { aiDataSharingConsentAt: null },
     });
-    const { service, ai } = assistant(async () => 'leak');
+    const { service, queue } = insights(async () => 'leak');
     await expect(
-      service.ask(coach, question(COACH_ATHLETE_ID)),
+      service.request(coach, {
+        kind: AiInsightKind.COACH_ASSISTANT,
+        athleteId: COACH_ATHLETE_ID,
+        messages,
+      }),
     ).rejects.toMatchObject({
       response: { code: 'AI_ATHLETE_CONSENT_REQUIRED' },
     });
-    expect(ai.generateWithTools).not.toHaveBeenCalled();
+    expect(queue.add).not.toHaveBeenCalled();
+  });
+
+  it("answers in a job, on the coach's AI, and keeps only the answer", async () => {
+    const { service, resolver, queue } = insights(async (tools) => {
+      await tools.get_athlete_context.execute({});
+      return 'A steady week.';
+    });
+    const pending = await service.request(coach, {
+      kind: AiInsightKind.COACH_ASSISTANT,
+      athleteId: COACH_ATHLETE_ID,
+      messages,
+    });
+    expect(pending.status).toBe('PENDING');
+    await service.run(queue.add.mock.calls[0][1]);
+
+    const saved = await prisma.aiInsight.findUniqueOrThrow({
+      where: { aiInsightId: pending.aiInsightId },
+    });
+    expect(saved).toMatchObject({
+      status: 'READY',
+      result: { answer: 'A steady week.', toolsUsed: ['get_athlete_context'] },
+      // The conversation is erased once answered
+      input: null,
+    });
+    // Never the athlete's allowance, at the request or in the job
+    for (const [, , options] of resolver.resolveForUser.mock.calls) {
+      expect(options).toEqual({ athleteId: undefined });
+    }
   });
 });

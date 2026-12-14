@@ -29,21 +29,30 @@ export const COACH_ASSISTANT_TOOLS = [
 ] as const;
 
 /** Past this, a tool result is cut: the step budget is in tokens too */
-export const TOOL_RESULT_MAX_CHARS = 30_000;
+export const TOOL_RESULT_MAX_CHARS = 20_000;
+/**
+ * What all the tool results of one answer may hold. Each result is sent
+ * back with every later step, and a step may call several tools at once:
+ * without a total, one question could cost hundreds of thousands of tokens
+ * or outgrow the model's context.
+ */
+export const TOOL_READ_BUDGET_CHARS = 60_000;
 
 /**
  * Turns the collected MCP tools into the assistant's: only those listed
  * above and annotated read-only, each pinned to the athlete of the
  * conversation. The model never chooses an athlete: `athleteId` leaves the
- * schemas it sees and is set here on every call.
+ * schemas it sees and is set here on every call. `onRead` hears of the
+ * tools that answered, for the sources the coach sees.
  */
 export function coachAssistantTools(
   collected: CollectedTool[],
   athleteId: number,
-  onCall: (name: string) => void,
+  onRead: (name: string) => void,
 ): ToolsInput {
   const allowed = new Set<string>(COACH_ASSISTANT_TOOLS);
   const tools: ToolsInput = {};
+  let budget = TOOL_READ_BUDGET_CHARS;
   for (const tool of collected) {
     if (!allowed.has(tool.name) || tool.annotations.readOnlyHint !== true) {
       continue;
@@ -54,18 +63,26 @@ export function coachAssistantTools(
       description: tool.description,
       inputSchema: z.object(shape),
       execute: async (input) => {
-        onCall(tool.name);
+        if (budget <= 0) {
+          return 'Error: the reading budget of this answer is spent. Answer with what you have read, and say what you could not check.';
+        }
+        // Reserved before the read: a step's calls run at the same time
+        const max = Math.min(TOOL_RESULT_MAX_CHARS, budget);
+        budget -= max;
         const result = await tool.handler({
           ...(input as Record<string, unknown>),
           ...(pinned ? { athleteId } : {}),
         });
         const text = toolResultText(result);
+        budget += max - Math.min(text.length, max);
         const cut =
-          text.length > TOOL_RESULT_MAX_CHARS
-            ? `${text.slice(0, TOOL_RESULT_MAX_CHARS)}\n[cut: ask for a shorter period]`
+          text.length > max
+            ? `${text.slice(0, max)}\n[cut: ask for a shorter period]`
             : text;
         // An error result reads as one, so the model corrects its call
-        return result.isError ? `Error: ${cut}` : cut;
+        if (result.isError) return `Error: ${cut}`;
+        onRead(tool.name);
+        return cut;
       },
     });
   }

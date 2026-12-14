@@ -135,7 +135,8 @@ export class AiService {
   /**
    * Answers the last message of a conversation, letting the model call the
    * given tools for at most `maxSteps` model steps in all. The tools are the
-   * caller's: what they may read is decided there, never by the model.
+   * caller's: what they may read is decided there, never by the model. The
+   * last step may not call tools, so the steps paid for end in an answer.
    */
   async generateWithTools(
     agent: AgentSpec,
@@ -149,11 +150,15 @@ export class AiService {
       this.createAgent(spec, model.config, tools).generate(messages, {
         ...callSettings(),
         maxSteps,
+        prepareStep: ({ stepNumber }) =>
+          stepNumber >= maxSteps - 1
+            ? { toolChoice: 'none' as const }
+            : undefined,
         providerOptions: anthropicOptions(model),
       }),
     );
     if (!result.text) {
-      // Every step went to tools, or the model said nothing
+      // The model said nothing, even when it could no longer read
       throw new AiProviderException(
         AiErrorCode.PROVIDER_ERROR,
         'The AI model returned an empty answer',

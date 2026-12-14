@@ -1,8 +1,6 @@
 import { useMutation } from '@tanstack/react-query';
 
 import {
-  CoachAssistantAnswer,
-  CoachAssistantAskDto,
   CreateEventDto,
   GenerateEventResponseDto,
   ModifyEventResponseDto,
@@ -29,12 +27,5 @@ export function useModifyEventMutation() {
   >({
     mutationFn: ({ prompt, eventData }) =>
       AIFeaturesAPI.modifyEvent(prompt, eventData),
-  });
-}
-
-/** Nothing is stored, so nothing to invalidate: the conversation is local */
-export function useCoachAssistantMutation() {
-  return useMutation<CoachAssistantAnswer, Error, CoachAssistantAskDto>({
-    mutationFn: AIFeaturesAPI.askCoachAssistant,
   });
 }

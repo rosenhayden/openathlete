@@ -2,8 +2,6 @@ import client, { routes } from '@/utils/axios';
 import { deviceTimeZone, localDateKey } from '@/utils/time-zone';
 
 import {
-  CoachAssistantAnswer,
-  CoachAssistantAskDto,
   CreateEventDto,
   GenerateEventDto,
   GenerateEventResponseDto,
@@ -45,17 +43,6 @@ export class AIFeaturesAPI {
     } as CreateEventDto;
 
     return mappedEvent;
-  }
-
-  /** A coach's question about an athlete, with the conversation so far */
-  static async askCoachAssistant(
-    body: CoachAssistantAskDto,
-  ): Promise<CoachAssistantAnswer> {
-    const res = await client.post<CoachAssistantAnswer>(
-      routes.aiFeatures.coachAssistant,
-      body,
-    );
-    return res.data;
   }
 
   static async modifyEvent(

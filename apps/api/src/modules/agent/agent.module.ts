@@ -13,6 +13,7 @@ import { AiInsightController } from './controllers/ai-insight.controller';
 import { AiInsightProcessor } from './insights/ai-insight.processor';
 import { AiInsightService } from './insights/ai-insight.service';
 import { AthleteDigestBuilder } from './insights/builders/athlete-digest.builder';
+import { CoachAssistantBuilder } from './insights/builders/coach-assistant.builder';
 import { NoteSuggestionsBuilder } from './insights/builders/note-suggestions.builder';
 import { PlanImportBuilder } from './insights/builders/plan-import.builder';
 import { ReplyDraftBuilder } from './insights/builders/reply-draft.builder';
@@ -30,6 +31,7 @@ const BUILDERS = [
   ReplyDraftBuilder,
   NoteSuggestionsBuilder,
   PlanImportBuilder,
+  CoachAssistantBuilder,
 ];
 
 @Module({

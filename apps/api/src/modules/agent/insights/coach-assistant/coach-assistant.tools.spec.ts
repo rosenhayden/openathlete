@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { CollectedTool } from 'src/modules/mcp/server/tool-collector';
 
 import {
+  TOOL_READ_BUDGET_CHARS,
   TOOL_RESULT_MAX_CHARS,
   coachAssistantTools,
 } from './coach-assistant.tools';
@@ -93,7 +94,7 @@ describe('coachAssistantTools', () => {
     expect(session.handler).toHaveBeenCalledWith({ eventId: 12 });
   });
 
-  it('reports each call, and errors as errors', async () => {
+  it('reports only the reads that answered, and errors as errors', async () => {
     const calls: string[] = [];
     const session = tool('get_session', { eventId: z.number() }, 'Not found', {
       handler: jest.fn().mockResolvedValue({
@@ -105,7 +106,13 @@ describe('coachAssistantTools', () => {
     await expect(
       asTest(tools.get_session).execute({ eventId: 12 }),
     ).resolves.toBe('Error: Event 12 not found');
-    expect(calls).toEqual(['get_session']);
+    // A failed read is no source of the answer
+    expect(calls).toEqual([]);
+
+    const context = tool('get_athlete_context', {});
+    const read = coachAssistantTools([context], 7, (name) => calls.push(name));
+    await asTest(read.get_athlete_context).execute({});
+    expect(calls).toEqual(['get_athlete_context']);
   });
 
   it('cuts a result too long for the step budget', async () => {
@@ -118,5 +125,25 @@ describe('coachAssistantTools', () => {
     const text = await asTest(tools.get_activities).execute({});
     expect(text.length).toBeLessThan(TOOL_RESULT_MAX_CHARS + 100);
     expect(text).toMatch(/cut: ask for a shorter period/);
+  });
+
+  it('stops reading once the answer has read its budget', async () => {
+    const page = 'x'.repeat(TOOL_RESULT_MAX_CHARS);
+    const session = tool('get_session', { eventId: z.number() }, page);
+    const calls: string[] = [];
+    const tools = coachAssistantTools([session], 7, (name) => calls.push(name));
+    const reads = Math.ceil(TOOL_READ_BUDGET_CHARS / TOOL_RESULT_MAX_CHARS);
+    let total = 0;
+    // Called in parallel, as a model may in one step
+    const texts = await Promise.all(
+      Array.from({ length: reads + 2 }, (_, eventId) =>
+        asTest(tools.get_session).execute({ eventId }),
+      ),
+    );
+    for (const text of texts) total += text.length;
+    expect(total).toBeLessThan(TOOL_READ_BUDGET_CHARS + 500);
+    expect(texts[texts.length - 1]).toMatch(/reading budget of this answer/);
+    // The handler is not even called once the budget is spent
+    expect(session.handler).toHaveBeenCalledTimes(reads);
   });
 });

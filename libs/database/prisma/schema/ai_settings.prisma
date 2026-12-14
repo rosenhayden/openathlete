@@ -171,6 +171,8 @@ enum AiInsightKind {
   REPLY_DRAFT
   NOTE_SUGGESTIONS
   PLAN_IMPORT
+  /// A coach's question about an athlete, answered from read-only tools
+  COACH_ASSISTANT
 
   @@map("ai_insight_kind")
 }
